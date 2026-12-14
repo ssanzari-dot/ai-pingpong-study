@@ -4,7 +4,7 @@ Can one AI model finish a game that another AI model started? And when you tell 
 
 This repository contains the four games from a controlled experiment in which **Claude (Sonnet 4.6)** and **Gemini (3.1 Pro)** each built the same browser ping pong game. Each model worked alone, and each also took over a game the other model had started.
 
-**Play the games:** [GitHub Pages link — add after enabling Pages]
+**Play the games:** https://ssanzari-dot.github.io/ai-pingpong-study/
 
 **Status:** Code-quality analysis complete. A blind player study is being prepared. Paper in preparation.
 
@@ -63,6 +63,7 @@ Each game is a single HTML file with no dependencies. Download one and open it i
 ## Authors
 
 S M Safwan Sanzari, University of California, San Diego
-[Co-author name(s) and affiliation(s)]
+Samira Sultana, Connecticut College, Connecticut
+Awsaf Onom, St. Joseph Higher Secondary School
 
 Contact: safwansanzari@gmail.com
