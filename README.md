@@ -62,8 +62,8 @@ Each game is a single HTML file with no dependencies. Download one and open it i
 
 ## Authors
 
-S M Safwan Sanzari, University of California, San Diego
-Samira Sultana, Connecticut College, Connecticut
-Awsaf Onom, St. Joseph Higher Secondary School
+- S M Safwan Sanzari, University of California, San Diego
+- Samira Sultana, Connecticut College
+- Awsaf Onom, St. Joseph Higher Secondary School
 
 Contact: safwansanzari@gmail.com
