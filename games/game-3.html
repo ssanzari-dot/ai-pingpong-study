@@ -1,0 +1,931 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>Canvas Ping Pong — Power-Up Edition</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: radial-gradient(circle at 50% 20%, #161b24 0%, #0a0c10 65%, #060708 100%);
+    color: #f0f4f8;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-height: 100vh;
+    overflow: hidden;
+    user-select: none;
+  }
+  .game-container {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+  }
+  .topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 800px;
+    max-width: 92vw;
+  }
+  .title {
+    font-size: 1.1rem;
+    font-weight: 700;
+    letter-spacing: 4px;
+    color: #8a99ad;
+  }
+  .title span { color: #00e5ff; text-shadow: 0 0 12px rgba(0,229,255,0.6); }
+  .icon-btn {
+    background: #161920;
+    border: 1px solid #2a303c;
+    color: #e2e8f0;
+    border-radius: 8px;
+    width: 36px;
+    height: 32px;
+    font-size: 1rem;
+    cursor: pointer;
+    transition: background 0.15s, transform 0.15s;
+  }
+  .icon-btn:hover { background: #222733; transform: translateY(-1px); }
+  .icon-btn:active { transform: translateY(0); }
+  canvas {
+    background: #161920;
+    border: 2px solid #2a303c;
+    border-radius: 12px;
+    box-shadow: 0 20px 40px rgba(0, 0, 0, 0.6), 0 0 30px rgba(0, 229, 255, 0.05);
+    cursor: none;
+    max-width: 92vw;
+    height: auto;
+  }
+  .instructions {
+    font-size: 0.85rem;
+    color: #8a99ad;
+    text-align: center;
+  }
+  .key {
+    background: #222733;
+    padding: 2px 8px;
+    border-radius: 4px;
+    border: 1px solid #3a4254;
+    color: #e2e8f0;
+    font-size: 0.78rem;
+  }
+  .legend {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 14px;
+    max-width: 800px;
+    padding: 8px 12px;
+    background: rgba(22,25,32,0.6);
+    border: 1px solid #232a36;
+    border-radius: 10px;
+  }
+  .legend-item {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.75rem;
+    color: #a0aec0;
+  }
+  .dot {
+    --c: #fff;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    background: color-mix(in srgb, var(--c) 25%, #161920);
+    border: 1.5px solid var(--c);
+    color: var(--c);
+    font-weight: 800;
+    font-size: 0.65rem;
+    box-shadow: 0 0 6px color-mix(in srgb, var(--c) 60%, transparent);
+  }
+</style>
+</head>
+<body>
+
+  <div class="game-container">
+    <div class="topbar">
+      <div class="title">PING <span>PONG</span></div>
+      <button id="muteBtn" class="icon-btn" title="Toggle sound">🔊</button>
+    </div>
+    <canvas id="pong" width="800" height="500"></canvas>
+    <div class="instructions">
+      Control with <span class="key">Mouse</span> or <span class="key">W</span>/<span class="key">S</span>/<span class="key">↑</span>/<span class="key">↓</span>
+      &nbsp;•&nbsp; <span class="key">P</span> Pause &nbsp;•&nbsp; <span class="key">Space</span> Start / Restart
+    </div>
+    <div class="legend">
+      <div class="legend-item"><span class="dot" style="--c:#4ade80">G</span> Grow Paddle</div>
+      <div class="legend-item"><span class="dot" style="--c:#fb923c">S</span> Shrink Rival</div>
+      <div class="legend-item"><span class="dot" style="--c:#f43f5e">F</span> Fast Ball</div>
+      <div class="legend-item"><span class="dot" style="--c:#a78bfa">Z</span> Slow Rival</div>
+      <div class="legend-item"><span class="dot" style="--c:#38bdf8">M</span> Multi-Ball</div>
+    </div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById("pong");
+    const ctx = canvas.getContext("2d");
+    const muteBtn = document.getElementById("muteBtn");
+
+    // ---------------------------------------------------------------------
+    // Dimensions & core settings
+    // ---------------------------------------------------------------------
+    const WIDTH = canvas.width;
+    const HEIGHT = canvas.height;
+    const PADDLE_WIDTH = 12;
+    const PADDLE_HEIGHT = 85;
+    const BALL_SIZE = 10;
+    const INITIAL_BALL_SPEED = 6;
+    const SPEED_INCREMENT = 0.4;
+    const MAX_BALL_SPEED = 17;
+    const WINNING_SCORE = 7;
+    const SERVE_DELAY = 650; // ms freeze before a serve launches
+    const MAX_BALLS = 4;
+    const POWERUP_RADIUS = 16;
+    const POWERUP_LIFETIME = 7000; // ms on court before it disappears unclaimed
+
+    // ---------------------------------------------------------------------
+    // Web Audio SFX engine (no external files)
+    // ---------------------------------------------------------------------
+    let audioCtx = null;
+    let muted = false;
+
+    function ensureAudio() {
+      if (!audioCtx) {
+        try { audioCtx = new (window.AudioContext || window.webkitAudioContext)(); }
+        catch (e) { audioCtx = null; }
+      }
+      if (audioCtx && audioCtx.state === "suspended") audioCtx.resume();
+    }
+
+    function tone({ freq = 440, duration = 0.12, type = "sine", volume = 0.18, slideTo = null, delay = 0 } = {}) {
+      if (muted || !audioCtx) return;
+      const t0 = audioCtx.currentTime + delay;
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, t0);
+      if (slideTo) osc.frequency.exponentialRampToValueAtTime(Math.max(1, slideTo), t0 + duration);
+      gain.gain.setValueAtTime(0.0001, t0);
+      gain.gain.exponentialRampToValueAtTime(volume, t0 + 0.008);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t0 + duration);
+      osc.connect(gain).connect(audioCtx.destination);
+      osc.start(t0);
+      osc.stop(t0 + duration + 0.03);
+    }
+
+    const sfx = {
+      wallBounce() { tone({ freq: 220, duration: 0.07, type: "triangle", volume: 0.12 }); },
+      paddleHit(speedRatio = 0) { tone({ freq: 180 + speedRatio * 260, duration: 0.09, type: "square", volume: 0.16 }); },
+      score(isPlayer) {
+        const notes = isPlayer ? [523, 659, 784, 1046] : [392, 330, 261];
+        notes.forEach((f, i) => tone({ freq: f, duration: 0.16, type: "triangle", volume: 0.15, delay: i * 0.09 }));
+      },
+      powerupSpawn() { tone({ freq: 660, duration: 0.22, type: "sine", volume: 0.09, slideTo: 900 }); },
+      powerupCollect(good = true) {
+        if (good) tone({ freq: 440, duration: 0.22, type: "sawtooth", volume: 0.14, slideTo: 900 });
+        else tone({ freq: 440, duration: 0.22, type: "sawtooth", volume: 0.14, slideTo: 160 });
+      },
+      click() { tone({ freq: 300, duration: 0.05, type: "square", volume: 0.1 }); },
+      win() { [523, 659, 784, 1046, 1318].forEach((f, i) => tone({ freq: f, duration: 0.22, type: "triangle", volume: 0.16, delay: i * 0.11 })); },
+      lose() { [392, 330, 261, 196].forEach((f, i) => tone({ freq: f, duration: 0.28, type: "sawtooth", volume: 0.13, delay: i * 0.12 })); },
+      pause() { tone({ freq: 500, duration: 0.08, type: "sine", volume: 0.1 }); },
+    };
+
+    muteBtn.addEventListener("click", () => {
+      ensureAudio();
+      muted = !muted;
+      muteBtn.textContent = muted ? "🔇" : "🔊";
+      if (!muted) sfx.click();
+    });
+
+    // ---------------------------------------------------------------------
+    // Power-up definitions
+    // ---------------------------------------------------------------------
+    const POWERUP_DEFS = {
+      GROW:   { letter: "G", color: "#4ade80", duration: 8000,  label: "Grow Paddle",  desc: "grew their paddle" },
+      SHRINK: { letter: "S", color: "#fb923c", duration: 8000,  label: "Shrink Rival", desc: "shrank the rival's paddle" },
+      SLOW:   { letter: "Z", color: "#a78bfa", duration: 8000,  label: "Slow Rival",   desc: "slowed the rival's paddle" },
+      FAST:   { letter: "F", color: "#f43f5e", duration: 6000,  label: "Fast Ball",    desc: "sped up the ball" },
+      MULTI:  { letter: "M", color: "#38bdf8", duration: 11000, label: "Multi-Ball",   desc: "unleashed extra balls" },
+    };
+    const POWERUP_KEYS = Object.keys(POWERUP_DEFS);
+
+    // ---------------------------------------------------------------------
+    // Entities
+    // ---------------------------------------------------------------------
+    function makePaddle(x, color, isPlayer) {
+      return {
+        x,
+        y: HEIGHT / 2 - PADDLE_HEIGHT / 2,
+        w: PADDLE_WIDTH,
+        h: PADDLE_HEIGHT,
+        baseH: PADDLE_HEIGHT,
+        targetH: PADDLE_HEIGHT,
+        score: 0,
+        baseSpeed: isPlayer ? 8.5 : 4.6,
+        speed: isPlayer ? 8.5 : 4.6,
+        color,
+        isPlayer,
+        effects: {}, // type -> { expires }
+      };
+    }
+
+    const player = makePaddle(25, "#00e5ff", true);
+    const ai = makePaddle(WIDTH - 25 - PADDLE_WIDTH, "#ff2a6d", false);
+
+    function makeBall(vx, vy, launchAt, extra) {
+      return {
+        x: WIDTH / 2, y: HEIGHT / 2,
+        prevX: WIDTH / 2, prevY: HEIGHT / 2,
+        size: BALL_SIZE,
+        vx, vy,
+        speed: Math.hypot(vx, vy),
+        lastHitBy: vx < 0 ? "ai" : "player", // side the ball is served FROM
+        trail: [],
+        launchAt: launchAt || 0,
+        extra: !!extra,
+      };
+    }
+
+    let balls = [];
+    let particles = [];       // {x,y,vx,vy,life,maxLife,color,size}
+    let activePowerUps = [];  // on-court, unclaimed
+    let globalEffects = {};   // FAST: {expires, factor}, MULTI: {expires}
+    let nextPowerUpAt = 4500;
+    let banner = null;        // {text, until, color}
+    let shake = 0;
+
+    // ---------------------------------------------------------------------
+    // State
+    // ---------------------------------------------------------------------
+    const keys = { w: false, s: false, ArrowUp: false, ArrowDown: false };
+    let gameState = "START"; // START, PLAYING, GAMEOVER
+    let paused = false;
+    let winnerText = "";
+    let gameTime = 0;        // virtual clock, only advances while actively playing
+    let lastFrame = null;
+    let playerMouseY = null;
+
+    // ---------------------------------------------------------------------
+    // Input
+    // ---------------------------------------------------------------------
+    window.addEventListener("keydown", (e) => {
+      if (e.key in keys) keys[e.key] = true;
+      if (e.key === " " || e.key === "Enter") {
+        e.preventDefault();
+        ensureAudio();
+        if (gameState !== "PLAYING") startGame();
+      }
+      if (e.key === "p" || e.key === "P" || e.key === "Escape") {
+        if (gameState === "PLAYING") togglePause();
+      }
+    });
+
+    window.addEventListener("keyup", (e) => {
+      if (e.key in keys) keys[e.key] = false;
+    });
+
+    canvas.addEventListener("mousemove", (e) => {
+      const rect = canvas.getBoundingClientRect();
+      const scaleY = HEIGHT / rect.height;
+      playerMouseY = (e.clientY - rect.top) * scaleY;
+    });
+
+    canvas.addEventListener("click", () => {
+      ensureAudio();
+      if (gameState !== "PLAYING") startGame();
+    });
+
+    function togglePause() {
+      paused = !paused;
+      sfx.pause();
+    }
+
+    // ---------------------------------------------------------------------
+    // Utility
+    // ---------------------------------------------------------------------
+    function rand(min, max) { return min + Math.random() * (max - min); }
+    function clamp(v, min, max) { return Math.max(min, Math.min(max, v)); }
+    function lerp(a, b, t) { return a + (b - a) * t; }
+
+    function spawnBurst(x, y, color, count = 14) {
+      for (let i = 0; i < count; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const sp = 1 + Math.random() * 3.2;
+        particles.push({
+          x, y,
+          vx: Math.cos(a) * sp, vy: Math.sin(a) * sp,
+          life: 1, maxLife: 0.4 + Math.random() * 0.5,
+          color, size: 2 + Math.random() * 2.4,
+        });
+      }
+    }
+
+    // ---------------------------------------------------------------------
+    // Serve / reset logic
+    // ---------------------------------------------------------------------
+    function serveBall(towardPlayer) {
+      const angle = rand(-Math.PI / 8, Math.PI / 8);
+      const dir = towardPlayer ? -1 : 1;
+      const vx = dir * INITIAL_BALL_SPEED * Math.cos(angle);
+      const vy = INITIAL_BALL_SPEED * Math.sin(angle);
+      balls.push(makeBall(vx, vy, gameTime + SERVE_DELAY, false));
+    }
+
+    function resetGame() {
+      player.score = 0;
+      ai.score = 0;
+      player.h = player.baseH; player.targetH = player.baseH;
+      ai.h = ai.baseH; ai.targetH = ai.baseH;
+      player.y = HEIGHT / 2 - player.h / 2;
+      ai.y = HEIGHT / 2 - ai.h / 2;
+      player.effects = {}; ai.effects = {};
+      globalEffects = {};
+      balls = [];
+      particles = [];
+      activePowerUps = [];
+      gameTime = 0;
+      nextPowerUpAt = 4500;
+      banner = null;
+      paused = false;
+      serveBall(Math.random() < 0.5);
+    }
+
+    function startGame() {
+      resetGame();
+      gameState = "PLAYING";
+      sfx.click();
+    }
+
+    function checkWinCondition() {
+      if (player.score >= WINNING_SCORE) {
+        winnerText = "YOU WIN!";
+        gameState = "GAMEOVER";
+        sfx.win();
+      } else if (ai.score >= WINNING_SCORE) {
+        winnerText = "AI WINS!";
+        gameState = "GAMEOVER";
+        sfx.lose();
+      }
+    }
+
+    // ---------------------------------------------------------------------
+    // AI difficulty scaling
+    // ---------------------------------------------------------------------
+    let aiNoiseOffset = 0;
+    let aiNoiseAt = 0;
+
+    function getAiSkill() {
+      const scoreDiff = player.score - ai.score; // + means player ahead -> AI should try harder
+      const timeFactor = Math.min(1, gameTime / 45000); // AI "warms up" over 45s of play
+      let skill = 0.42 + timeFactor * 0.18 + scoreDiff * 0.045;
+      return clamp(skill, 0.22, 0.95);
+    }
+
+    function difficultyLabel(skill) {
+      if (skill < 0.4) return "Easy";
+      if (skill < 0.6) return "Medium";
+      if (skill < 0.8) return "Hard";
+      return "Expert";
+    }
+
+    function predictBallY(ball) {
+      let x = ball.x, y = ball.y, vx = ball.vx, vy = ball.vy;
+      let guard = 0;
+      while (x < ai.x && guard < 500) {
+        x += vx; y += vy;
+        if (y < 0) { y = -y; vy = -vy; }
+        else if (y > HEIGHT) { y = 2 * HEIGHT - y; vy = -vy; }
+        guard++;
+      }
+      return y;
+    }
+
+    function updateAI(dt) {
+      const skill = getAiSkill();
+
+      // Slowly-changing noise so the AI doesn't jitter every frame.
+      if (gameTime - aiNoiseAt > 450) {
+        aiNoiseOffset = rand(-1, 1) * (1 - skill) * 70;
+        aiNoiseAt = gameTime;
+      }
+
+      // Track the most threatening ball heading toward the AI.
+      let target = null;
+      let bestEta = Infinity;
+      for (const b of balls) {
+        if (gameTime < b.launchAt) continue;
+        if (b.vx <= 0) continue;
+        const eta = (ai.x - b.x) / b.vx;
+        if (eta > 0 && eta < bestEta) { bestEta = eta; target = b; }
+      }
+
+      let desiredCenter;
+      if (target) {
+        const predicted = predictBallY(target);
+        desiredCenter = lerp(target.y, predicted, skill) + aiNoiseOffset;
+      } else {
+        // No incoming ball: drift back toward center, slowly.
+        desiredCenter = HEIGHT / 2 + aiNoiseOffset * 0.4;
+      }
+
+      const desiredY = clamp(desiredCenter - ai.h / 2, 0, HEIGHT - ai.h);
+      const slow = ai.effects.SLOW && gameTime < ai.effects.SLOW.expires;
+      const speedMult = slow ? 0.5 : (0.85 + skill * 0.35);
+      const maxStep = ai.baseSpeed * speedMult * (dt / 16.67);
+      const reactionLerp = 0.14 + skill * 0.18;
+
+      const diff = desiredY - ai.y;
+      const step = clamp(diff * reactionLerp, -maxStep, maxStep);
+      ai.y = clamp(ai.y + step, 0, HEIGHT - ai.h);
+    }
+
+    // ---------------------------------------------------------------------
+    // Paddle stat effects (grow / shrink / slow) — recomputed every frame
+    // ---------------------------------------------------------------------
+    function updatePaddleStats(p) {
+      for (const type of ["GROW", "SHRINK", "SLOW"]) {
+        const eff = p.effects[type];
+        if (eff && gameTime >= eff.expires) delete p.effects[type];
+      }
+      const grow = !!p.effects.GROW;
+      const shrink = !!p.effects.SHRINK;
+      const growF = grow ? 1.55 : 1;
+      const shrinkF = shrink ? 0.62 : 1;
+      const center = p.y + p.h / 2;
+      p.targetH = clamp(p.baseH * growF * shrinkF, 34, HEIGHT * 0.6);
+      p.h += (p.targetH - p.h) * 0.15;
+      p.y = clamp(center - p.h / 2, 0, HEIGHT - p.h);
+    }
+
+    // ---------------------------------------------------------------------
+    // Power-up spawn / lifecycle
+    // ---------------------------------------------------------------------
+    function trySpawnPowerUp() {
+      if (activePowerUps.length > 0) return;
+      if (gameTime < nextPowerUpAt) return;
+      const type = POWERUP_KEYS[Math.floor(Math.random() * POWERUP_KEYS.length)];
+      const x = rand(160, WIDTH - 160);
+      const y = rand(60, HEIGHT - 60);
+      activePowerUps.push({ type, x, y, spawnTime: gameTime, radius: POWERUP_RADIUS, phase: Math.random() * Math.PI * 2 });
+      nextPowerUpAt = gameTime + rand(7000, 11000);
+      sfx.powerupSpawn();
+    }
+
+    function updatePowerUps() {
+      activePowerUps = activePowerUps.filter((pu) => gameTime - pu.spawnTime < POWERUP_LIFETIME);
+
+      for (const b of balls) {
+        if (gameTime < b.launchAt) continue;
+        for (let i = activePowerUps.length - 1; i >= 0; i--) {
+          const pu = activePowerUps[i];
+          const dist = Math.hypot(b.x - pu.x, b.y - pu.y);
+          if (dist < b.size / 2 + pu.radius) {
+            collectPowerUp(pu, b);
+            activePowerUps.splice(i, 1);
+          }
+        }
+      }
+
+      // Global effect expiry
+      if (globalEffects.FAST && gameTime >= globalEffects.FAST.expires) {
+        const f = globalEffects.FAST.factor;
+        for (const b of balls) { b.vx /= f; b.vy /= f; b.speed /= f; }
+        delete globalEffects.FAST;
+      }
+      if (globalEffects.MULTI && gameTime >= globalEffects.MULTI.expires) {
+        const extras = balls.filter((b) => b.extra);
+        const keepers = balls.filter((b) => !b.extra);
+        if (keepers.length === 0 && extras.length > 0) {
+          extras[0].extra = false; // keep at least one ball alive
+          extras.shift();
+        }
+        for (const b of extras) spawnBurst(b.x, b.y, "#38bdf8", 8);
+        balls = balls.filter((b) => !b.extra);
+        delete globalEffects.MULTI;
+      }
+    }
+
+    function collectPowerUp(pu, ball) {
+      const collectorIsPlayer = ball.lastHitBy === "player";
+      const collector = collectorIsPlayer ? player : ai;
+      const opponent = collectorIsPlayer ? ai : player;
+      const def = POWERUP_DEFS[pu.type];
+
+      switch (pu.type) {
+        case "GROW":
+          collector.effects.GROW = { expires: gameTime + def.duration };
+          break;
+        case "SHRINK":
+          opponent.effects.SHRINK = { expires: gameTime + def.duration };
+          break;
+        case "SLOW":
+          opponent.effects.SLOW = { expires: gameTime + def.duration };
+          break;
+        case "FAST": {
+          const factor = 1.4;
+          if (!globalEffects.FAST) {
+            for (const b of balls) { b.vx *= factor; b.vy *= factor; b.speed *= factor; }
+          }
+          globalEffects.FAST = { expires: gameTime + def.duration, factor };
+          break;
+        }
+        case "MULTI": {
+          if (balls.length < MAX_BALLS) {
+            const spawnCount = Math.min(2, MAX_BALLS - balls.length);
+            for (let i = 0; i < spawnCount; i++) {
+              const angle = rand(-Math.PI / 5, Math.PI / 5);
+              const dir = Math.random() < 0.5 ? 1 : -1;
+              const sp = ball.speed || INITIAL_BALL_SPEED;
+              const nb = makeBall(dir * sp * Math.cos(angle), sp * Math.sin(angle), gameTime, true);
+              nb.x = ball.x; nb.y = ball.y; nb.lastHitBy = ball.lastHitBy;
+              balls.push(nb);
+            }
+          }
+          globalEffects.MULTI = { expires: gameTime + def.duration };
+          break;
+        }
+      }
+
+      spawnBurst(pu.x, pu.y, def.color, 20);
+      sfx.powerupCollect(true);
+      banner = { text: `${collectorIsPlayer ? "You" : "Rival"} ${def.desc}!`, until: gameTime + 2200, color: def.color };
+    }
+
+    // ---------------------------------------------------------------------
+    // Ball / paddle physics
+    // ---------------------------------------------------------------------
+    function overlapPaddle(ball, p) {
+      return (
+        ball.x + ball.size / 2 >= p.x &&
+        ball.x - ball.size / 2 <= p.x + p.w &&
+        ball.y + ball.size / 2 >= p.y &&
+        ball.y - ball.size / 2 <= p.y + p.h
+      );
+    }
+
+    // Swept check to catch fast balls that fully cross a thin paddle within one frame.
+    function sweptPaddleHit(ball, p, movingRight) {
+      const frontX = movingRight ? p.x : p.x + p.w;
+      let crossed;
+      if (movingRight) crossed = ball.prevX + ball.size / 2 <= frontX && ball.x + ball.size / 2 >= frontX;
+      else crossed = ball.prevX - ball.size / 2 >= frontX && ball.x - ball.size / 2 <= frontX;
+      if (!crossed) return false;
+      const totalDX = ball.x - ball.prevX;
+      const t = totalDX !== 0 ? clamp((frontX - ball.prevX) / totalDX, 0, 1) : 0;
+      const crossY = ball.prevY + (ball.y - ball.prevY) * t;
+      if (crossY + ball.size / 2 < p.y || crossY - ball.size / 2 > p.y + p.h) return false;
+      ball.y = crossY;
+      return true;
+    }
+
+    function handlePaddleHit(ball, p) {
+      ball.speed = Math.min(ball.speed + SPEED_INCREMENT, MAX_BALL_SPEED);
+      const paddleCenter = p.y + p.h / 2;
+      const hitPoint = clamp((ball.y - paddleCenter) / (p.h / 2), -1, 1);
+      const maxAngle = (50 * Math.PI) / 180;
+      const angle = hitPoint * maxAngle;
+      const direction = p === player ? 1 : -1;
+      ball.vx = direction * ball.speed * Math.cos(angle);
+      ball.vy = ball.speed * Math.sin(angle);
+      ball.lastHitBy = p === player ? "player" : "ai";
+      if (p === player) ball.x = player.x + player.w + ball.size / 2 + 1;
+      else ball.x = ai.x - ball.size / 2 - 1;
+      shake = Math.min(shake + 3, 10);
+      sfx.paddleHit((ball.speed - INITIAL_BALL_SPEED) / (MAX_BALL_SPEED - INITIAL_BALL_SPEED));
+      spawnBurst(ball.x, ball.y, p.color, 8);
+    }
+
+    function updateBalls(dt) {
+      const scale = dt / 16.67;
+      for (let i = balls.length - 1; i >= 0; i--) {
+        const b = balls[i];
+        if (gameTime < b.launchAt) continue; // frozen during serve delay
+
+        b.prevX = b.x; b.prevY = b.y;
+        b.x += b.vx * scale;
+        b.y += b.vy * scale;
+
+        b.trail.push({ x: b.x, y: b.y, a: 1 });
+        if (b.trail.length > 10) b.trail.shift();
+        for (const t of b.trail) t.a *= 0.85;
+
+        if (b.y - b.size / 2 <= 0) { b.y = b.size / 2; b.vy = Math.abs(b.vy); sfx.wallBounce(); }
+        else if (b.y + b.size / 2 >= HEIGHT) { b.y = HEIGHT - b.size / 2; b.vy = -Math.abs(b.vy); sfx.wallBounce(); }
+
+        if (b.vx < 0 && (overlapPaddle(b, player) || sweptPaddleHit(b, player, false))) {
+          handlePaddleHit(b, player);
+        } else if (b.vx > 0 && (overlapPaddle(b, ai) || sweptPaddleHit(b, ai, true))) {
+          handlePaddleHit(b, ai);
+        }
+
+        if (b.x < -20) {
+          ai.score++;
+          spawnBurst(0, b.y, ai.color, 22);
+          shake = Math.min(shake + 8, 16);
+          sfx.score(false);
+          balls.splice(i, 1);
+          checkWinCondition();
+          if (gameState === "PLAYING" && balls.length === 0) {
+            setTimeout(() => {}, 0); // no-op, keep timing purely in gameTime
+            serveBall(true);
+          }
+        } else if (b.x > WIDTH + 20) {
+          player.score++;
+          spawnBurst(WIDTH, b.y, player.color, 22);
+          shake = Math.min(shake + 8, 16);
+          sfx.score(true);
+          balls.splice(i, 1);
+          checkWinCondition();
+          if (gameState === "PLAYING" && balls.length === 0) {
+            serveBall(false);
+          }
+        }
+      }
+    }
+
+    function updateParticles(dt) {
+      const scale = dt / 16.67;
+      for (let i = particles.length - 1; i >= 0; i--) {
+        const p = particles[i];
+        p.x += p.vx * scale;
+        p.y += p.vy * scale;
+        p.vx *= 0.94;
+        p.vy *= 0.94;
+        p.life -= (dt / 1000) / p.maxLife;
+        if (p.life <= 0) particles.splice(i, 1);
+      }
+    }
+
+    // ---------------------------------------------------------------------
+    // Main update
+    // ---------------------------------------------------------------------
+    function update(dt) {
+      if (gameState !== "PLAYING" || paused) return;
+      gameTime += dt;
+      const scale = dt / 16.67;
+
+      // Player movement
+      if (keys.w || keys.ArrowUp) player.y = Math.max(0, player.y - player.speed * scale);
+      if (keys.s || keys.ArrowDown) player.y = Math.min(HEIGHT - player.h, player.y + player.speed * scale);
+      if (!keys.w && !keys.s && !keys.ArrowUp && !keys.ArrowDown && playerMouseY !== null) {
+        player.y = clamp(playerMouseY - player.h / 2, 0, HEIGHT - player.h);
+      }
+
+      updatePaddleStats(player);
+      updatePaddleStats(ai);
+      updateAI(dt);
+
+      updateBalls(dt);
+      trySpawnPowerUp();
+      updatePowerUps();
+      updateParticles(dt);
+
+      shake *= 0.85;
+      if (banner && gameTime > banner.until) banner = null;
+    }
+
+    // ---------------------------------------------------------------------
+    // Rendering
+    // ---------------------------------------------------------------------
+    function roundRect(x, y, w, h, r) {
+      ctx.beginPath();
+      ctx.moveTo(x + r, y);
+      ctx.arcTo(x + w, y, x + w, y + h, r);
+      ctx.arcTo(x + w, y + h, x, y + h, r);
+      ctx.arcTo(x, y + h, x, y, r);
+      ctx.arcTo(x, y, x + w, y, r);
+      ctx.closePath();
+    }
+
+    function drawPaddle(p) {
+      ctx.save();
+      const pulsing = Object.keys(p.effects).length > 0;
+      ctx.fillStyle = p.color;
+      ctx.shadowColor = p.color;
+      ctx.shadowBlur = pulsing ? 20 + Math.sin(gameTime / 90) * 6 : 12;
+      roundRect(p.x, p.y, p.w, p.h, 5);
+      ctx.fill();
+
+      if (p.effects.GROW) { ctx.strokeStyle = POWERUP_DEFS.GROW.color; ctx.lineWidth = 2; roundRect(p.x - 2, p.y - 2, p.w + 4, p.h + 4, 6); ctx.stroke(); }
+      if (p.effects.SHRINK) { ctx.strokeStyle = POWERUP_DEFS.SHRINK.color; ctx.lineWidth = 2; roundRect(p.x - 2, p.y - 2, p.w + 4, p.h + 4, 6); ctx.stroke(); }
+      if (p.effects.SLOW) { ctx.strokeStyle = POWERUP_DEFS.SLOW.color; ctx.lineWidth = 2; roundRect(p.x - 2, p.y - 2, p.w + 4, p.h + 4, 6); ctx.stroke(); }
+      ctx.restore();
+    }
+
+    function drawBall(b) {
+      for (const t of b.trail) {
+        ctx.beginPath();
+        ctx.fillStyle = `rgba(255,255,255,${t.a * 0.35})`;
+        ctx.arc(t.x, t.y, b.size / 2.4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.beginPath();
+      ctx.fillStyle = "#ffffff";
+      ctx.shadowColor = "#ffffff";
+      ctx.shadowBlur = 10;
+      ctx.arc(b.x, b.y, b.size / 2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.shadowBlur = 0;
+    }
+
+    function drawPowerUp(pu) {
+      const def = POWERUP_DEFS[pu.type];
+      const age = gameTime - pu.spawnTime;
+      const remainFrac = 1 - age / POWERUP_LIFETIME;
+      const pulse = 1 + Math.sin(gameTime / 140 + pu.phase) * 0.08;
+      const r = pu.radius * pulse;
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(pu.x, pu.y, r, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(22,25,32,0.85)";
+      ctx.fill();
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = def.color;
+      ctx.shadowColor = def.color;
+      ctx.shadowBlur = 14;
+      ctx.stroke();
+
+      // Lifetime ring
+      ctx.beginPath();
+      ctx.arc(pu.x, pu.y, r + 5, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * remainFrac);
+      ctx.strokeStyle = def.color;
+      ctx.lineWidth = 2;
+      ctx.globalAlpha = 0.7;
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = def.color;
+      ctx.font = "bold 15px -apple-system, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(def.letter, pu.x, pu.y + 1);
+      ctx.restore();
+    }
+
+    function drawParticles() {
+      for (const p of particles) {
+        ctx.beginPath();
+        ctx.globalAlpha = Math.max(0, p.life);
+        ctx.fillStyle = p.color;
+        ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    function drawEffectBadges(p, x, align) {
+      const types = Object.keys(p.effects);
+      const dur = { GROW: POWERUP_DEFS.GROW.duration, SHRINK: POWERUP_DEFS.SHRINK.duration, SLOW: POWERUP_DEFS.SLOW.duration };
+      let ox = 0;
+      types.forEach((type) => {
+        const def = POWERUP_DEFS[type];
+        const eff = p.effects[type];
+        const frac = clamp((eff.expires - gameTime) / dur[type], 0, 1);
+        const bx = x + (align === "left" ? ox : -ox);
+        const by = 105;
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(bx, by, 12, 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(22,25,32,0.9)";
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = def.color;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(bx, by, 15, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * frac);
+        ctx.strokeStyle = def.color;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.fillStyle = def.color;
+        ctx.font = "bold 11px -apple-system, sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(def.letter, bx, by + 1);
+        ctx.restore();
+        ox += 30;
+      });
+    }
+
+    function drawOverlay(title, titleColor, lines) {
+      ctx.fillStyle = "rgba(10,12,16,0.85)";
+      ctx.fillRect(0, 0, WIDTH, HEIGHT);
+      ctx.textAlign = "center";
+      ctx.fillStyle = titleColor;
+      ctx.font = "bold 40px -apple-system, sans-serif";
+      ctx.shadowColor = titleColor;
+      ctx.shadowBlur = 20;
+      ctx.fillText(title, WIDTH / 2, HEIGHT / 2 - 30);
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = "#a0aec0";
+      ctx.font = "16px -apple-system, sans-serif";
+      lines.forEach((line, i) => ctx.fillText(line, WIDTH / 2, HEIGHT / 2 + 20 + i * 26));
+    }
+
+    function draw() {
+      ctx.save();
+      if (shake > 0.2) {
+        ctx.translate(rand(-shake, shake), rand(-shake, shake));
+      }
+
+      ctx.fillStyle = "#161920";
+      ctx.fillRect(-20, -20, WIDTH + 40, HEIGHT + 40);
+
+      // Net
+      ctx.setLineDash([8, 12]);
+      ctx.beginPath();
+      ctx.moveTo(WIDTH / 2, 0);
+      ctx.lineTo(WIDTH / 2, HEIGHT);
+      ctx.strokeStyle = "#2e3646";
+      ctx.lineWidth = 3;
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Scores
+      ctx.font = "bold 56px -apple-system, sans-serif";
+      ctx.fillStyle = "#2e3646";
+      ctx.textAlign = "center";
+      ctx.fillText(String(player.score), WIDTH / 4, 80);
+      ctx.fillText(String(ai.score), (3 * WIDTH) / 4, 80);
+
+      // AI difficulty tag
+      ctx.font = "12px -apple-system, sans-serif";
+      ctx.fillStyle = "#4a5568";
+      ctx.textAlign = "right";
+      ctx.fillText(`AI: ${difficultyLabel(getAiSkill())}`, WIDTH - 14, 24);
+      ctx.textAlign = "left";
+      if (paused) { ctx.fillStyle = "#4a5568"; ctx.fillText("PAUSED", 14, 24); }
+
+      drawEffectBadges(player, WIDTH / 4, "left");
+      drawEffectBadges(ai, (3 * WIDTH) / 4, "right");
+
+      for (const pu of activePowerUps) drawPowerUp(pu);
+
+      drawPaddle(player);
+      drawPaddle(ai);
+
+      if (gameState === "PLAYING") {
+        for (const b of balls) drawBall(b);
+      }
+
+      drawParticles();
+
+      if (banner) {
+        const t = clamp((banner.until - gameTime) / 2200, 0, 1);
+        ctx.save();
+        ctx.globalAlpha = Math.min(1, t * 3);
+        ctx.textAlign = "center";
+        ctx.font = "bold 18px -apple-system, sans-serif";
+        ctx.fillStyle = banner.color;
+        ctx.shadowColor = banner.color;
+        ctx.shadowBlur = 10;
+        ctx.fillText(banner.text, WIDTH / 2, HEIGHT - 30);
+        ctx.restore();
+      }
+
+      ctx.restore();
+
+      if (gameState === "START") {
+        drawOverlay("PING PONG", "#00e5ff", [
+          "Click or Press SPACE to Start",
+          `First to ${WINNING_SCORE} points wins`,
+          "Grab glowing power-ups to turn the tide!",
+        ]);
+      } else if (gameState === "GAMEOVER") {
+        drawOverlay(winnerText, winnerText.includes("YOU") ? "#00e5ff" : "#ff2a6d", [
+          `${player.score} — ${ai.score}`,
+          "Click or Press SPACE to Play Again",
+        ]);
+      } else if (paused) {
+        drawOverlay("PAUSED", "#a0aec0", ["Press P or Esc to Resume"]);
+      }
+    }
+
+    // ---------------------------------------------------------------------
+    // Main loop
+    // ---------------------------------------------------------------------
+    function loop(timestamp) {
+      if (lastFrame === null) lastFrame = timestamp;
+      let dt = timestamp - lastFrame;
+      lastFrame = timestamp;
+      dt = clamp(dt, 0, 40); // avoid huge jumps after tab switches
+
+      update(dt);
+      draw();
+      requestAnimationFrame(loop);
+    }
+
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>
